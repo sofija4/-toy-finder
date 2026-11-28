@@ -1,0 +1,79 @@
+# Theme for the Inclusive Toy Finder.
+#
+# Cheerful crayon colors on a calm background, since many families using this app
+# have kids with sensory sensitivities. Every text color below meets WCAG AA
+# contrast (4.5:1) in both light and dark mode.
+#
+# Headings use Fredoka, a rounded, friendly font. Body text uses Atkinson
+# Hyperlegible Next, which the Braille Institute designed for readers with low
+# vision. Both load from Google Fonts, with the system sans-serif as a fallback.
+
+[theme]
+headingFont = "Fredoka:https://fonts.googleapis.com/css2?family=Fredoka:wght@400..700&display=swap, sans-serif"
+font = "'Atkinson Hyperlegible Next':https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400..700&display=swap, sans-serif"
+baseFontSize = 17
+headingFontSizes = ["2.75rem", "2rem", "1.35rem", "1.15rem"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+baseRadius = "large"
+buttonRadius = "full"
+
+[theme.light]
+primaryColor = "#3B5BDB"
+backgroundColor = "#F8FAFF"
+secondaryBackgroundColor = "#EEF2FF"
+textColor = "#1F2544"
+linkColor = "#2F4AC7"
+borderColor = "#D5DCF2"
+blueColor = "#2F6FDE"
+blueBackgroundColor = "#E5EEFF"
+blueTextColor = "#1C4FAE"
+greenColor = "#1E9E6A"
+greenBackgroundColor = "#E0F5EA"
+greenTextColor = "#0E6640"
+orangeColor = "#E8722A"
+orangeBackgroundColor = "#FFEBDB"
+orangeTextColor = "#99420F"
+redColor = "#D6336C"
+redBackgroundColor = "#FCE4ED"
+redTextColor = "#A11848"
+yellowColor = "#E0A400"
+yellowBackgroundColor = "#FFF2C7"
+yellowTextColor = "#6B4F00"
+violetColor = "#7C5CE0"
+violetBackgroundColor = "#EEE8FF"
+violetTextColor = "#5634C2"
+grayColor = "#6B7290"
+grayBackgroundColor = "#EDEFF5"
+grayTextColor = "#454B63"
+
+[theme.dark]
+primaryColor = "#4263EB"
+backgroundColor = "#141829"
+secondaryBackgroundColor = "#222844"
+textColor = "#EEF0FA"
+linkColor = "#A5B8FF"
+borderColor = "#3A4166"
+blueColor = "#8DB4FF"
+blueBackgroundColor = "#1E2C52"
+blueTextColor = "#AFCBFF"
+greenColor = "#6FD3A4"
+greenBackgroundColor = "#153B2D"
+greenTextColor = "#93E5BF"
+orangeColor = "#FFAD70"
+orangeBackgroundColor = "#3F2A17"
+orangeTextColor = "#FFC797"
+redColor = "#FF8FAE"
+redBackgroundColor = "#45202F"
+redTextColor = "#FFB1C6"
+yellowColor = "#FFD45C"
+yellowBackgroundColor = "#3C3415"
+yellowTextColor = "#FFE28F"
+violetColor = "#B9A3FF"
+violetBackgroundColor = "#2D2650"
+violetTextColor = "#CDBDFF"
+grayColor = "#A9AEC4"
+grayBackgroundColor = "#272B3F"
+grayTextColor = "#C6CADA"
+
+[server]
+headless = true
