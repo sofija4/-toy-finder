@@ -1212,6 +1212,7 @@ EXCLUSION_LABELS = {
     "focus": "Needs longer focus than your child usually has",
     "players": "Needs a second player",
     "no_match": "Doesn't match any interest or skill you picked",
+    "no_listing": "No store listing passed our checks right now",
 }
 
 # Reasons a parent can do something about, with what to try. {n} is a count.
@@ -1447,7 +1448,10 @@ def _select(ranked: list, profile: Profile, limit: int) -> list:
     return sorted(picked, key=lambda rec: rank[id(rec)])
 
 
-def recommend(profile: Profile, catalog=CATALOG, limit: int = 6) -> Results:
+def recommend(profile: Profile, catalog=CATALOG, limit: int = 6,
+              unavailable: frozenset = frozenset()) -> Results:
+    """Screen, score, and pick toys. Toys in `unavailable` (ids of toys with no live
+    listing that passed our checks) are left out like any other excluded toy."""
     excluded = Counter()
     eligible = []
     picked_anything = bool(profile.interests or profile.goals)
@@ -1455,6 +1459,9 @@ def recommend(profile: Profile, catalog=CATALOG, limit: int = 6) -> Results:
         reason = screen(toy, profile)
         if reason:
             excluded[reason] += 1
+            continue
+        if toy.id in unavailable:
+            excluded["no_listing"] += 1
             continue
         rec = score(toy, profile)
         if picked_anything and not (rec.matched_interests or rec.matched_goals
@@ -1676,6 +1683,48 @@ def pick_listing(listings, toy: ToyType, profile: Profile, theme: str = ""):
     if not passed:
         return None, 0
     return max(passed, key=_listing_quality), len(passed)
+
+
+MAX_LISTING_SEARCHES = 12  # Google Shopping searches per request: the picks plus replacements
+
+
+def pick_with_listings(profile: Profile, fetch, limit: int = 6,
+                       max_searches: int = MAX_LISTING_SEARCHES):
+    """Pick toys so every card links to a real product.
+
+    fetch(queries) returns {query: listings, or None if that search failed}. When a
+    pick has no listing that passes our checks, it's swapped for the next best toy,
+    using the same picking rules, until every pick has a listing or the search
+    budget runs out.
+
+    Returns (results, cards, any_search_failed), where cards is a list of
+    (recommendation, best listing, how many listings passed) in ranked order.
+    """
+    listings = {}       # query -> listings, or None if the search failed
+    unavailable = set()
+    any_failed = False
+    while True:
+        results = recommend(profile, limit=limit, unavailable=frozenset(unavailable))
+        wanted = list(dict.fromkeys(rec.query for rec in results.picks
+                                    if rec.query not in listings))
+        wanted = wanted[:max(max_searches - len(listings), 0)]
+        if wanted:
+            found = fetch(wanted)
+            for query in wanted:
+                listings[query] = found.get(query)
+                any_failed = any_failed or listings[query] is None
+        cards, missing = [], []
+        for rec in results.picks:
+            if rec.query not in listings:
+                continue  # out of searches; leave this one out
+            best, passed = pick_listing(listings[rec.query], rec.toy, profile, rec.theme)
+            if best:
+                cards.append((rec, best, passed))
+            else:
+                missing.append(rec)
+        if not missing or not wanted:
+            return results, cards, any_failed
+        unavailable.update(rec.toy.id for rec in missing)
 
 
 def _store_key(name: str) -> str:
@@ -2042,15 +2091,10 @@ def _fetch_all(cache: dict, keys, fetch, spinner: str):
     return found, failed
 
 
-def fetch_listings(queries):
-    """Return ({query: listings}, problem message or None)."""
-    if not SERPAPI_KEY:
-        return {}, "Live prices are off because no SerpAPI key is set."
-    found, failed = _fetch_all(_listing_cache(), queries, search_shopping,
-                               "Checking live prices...")
-    problem = ("Some listings didn't load. Select Find toys again to retry them."
-               if failed else None)
-    return found, problem
+def fetch_listings(queries) -> dict:
+    """Return {query: listings, or None if that search failed}."""
+    found, _ = _fetch_all(_listing_cache(), queries, search_shopping, "Checking live prices...")
+    return {query: found.get(query) for query in queries}
 
 
 def fetch_offers(listings) -> dict:
@@ -2264,25 +2308,31 @@ def render_empty_state() -> None:
 
 
 def render_results(profile: Profile) -> None:
-    results = recommend(profile, limit=RESULTS_TO_SHOW)
+    if SERPAPI_KEY:
+        results, cards, failed = pick_with_listings(profile, fetch_listings,
+                                                    limit=RESULTS_TO_SHOW)
+    else:  # local development without a key: show the ideas without listings
+        results = recommend(profile, limit=RESULTS_TO_SHOW)
+        cards, failed = [(rec, None, 0) for rec in results.picks], False
     st.header(f"Top picks for {age_phrase(profile.age)}", anchor=False)
 
-    if not results.picks:
-        st.warning("No toy ideas passed all of these filters.")
+    if not cards:
+        st.warning("Store listings couldn't load right now. Select Find toys again in a minute."
+                   if failed else "No toy ideas passed all of these filters.")
         render_adjustment_tip(results)
         render_exclusions(results)
         return
 
-    count = len(results.picks)
+    count = len(cards)
     if count == results.eligible:
         shown = "Here it is." if count == 1 else "Here they are."
     else:
         shown = f"Here are the {count} best matches."
     st.markdown(f"**{results.eligible} of {results.screened}** toy ideas passed every filter. "
                 f"{shown}")
-    chips = screening_chips(profile)
     st.markdown("We screened every pick for:  " +
-                " ".join(f":green-badge[:material/check: {md(chip)}]" for chip in chips))
+                " ".join(f":green-badge[:material/check: {md(chip)}]"
+                         for chip in screening_chips(profile)))
 
     missing = ([INTERESTS[i] for i in results.unmatched_interests]
                + [GOALS[g] for g in results.unmatched_goals])
@@ -2291,26 +2341,19 @@ def render_results(profile: Profile) -> None:
                 "so these picks focus on your other choices.")
     if results.eligible < 3:
         render_adjustment_tip(results)
+    if not SERPAPI_KEY:
+        st.info("Live prices are off because no SerpAPI key is set.")
+    elif failed and count < RESULTS_TO_SHOW:
+        st.info("Some listings didn't load. Select Find toys again to see more.")
 
-    listings, problem = fetch_listings([rec.query for rec in results.picks])
-    if problem:
-        st.info(problem)
-    cards = []
-    for rec in results.picks:
-        fetched = listings.get(rec.query)
-        best, passed = pick_listing(fetched, rec.toy, profile, rec.theme)
-        cards.append((rec, best, passed, fetched is not None))
-
-    # Cards with a photo come first. A card whose listing has no photo moves after
-    # them, and a card with no listing at all goes last. Otherwise the best matches
-    # stay first (the sort keeps the original order within each group).
-    cards.sort(key=lambda card: 0 if card[1] and card[1].image else 1 if card[1] else 2)
-
-    offers = fetch_offers([best for _, best, _, _ in cards if best])
-    for (rec, best, passed, fetched), cell in zip(cards, card_cells(len(cards))):
-        offer = choose_offer(best, offers.get(best.offer_token), rec.toy) if best else None
+    # Cards with a photo come first; the sort keeps the ranked order otherwise.
+    cards.sort(key=lambda card: 0 if card[1] and card[1].image else 1)
+    offers = fetch_offers([listing for _, listing, _ in cards if listing])
+    for (rec, listing, passed), cell in zip(cards, card_cells(len(cards))):
+        offer = (choose_offer(listing, offers.get(listing.offer_token), rec.toy)
+                 if listing else None)
         with cell:
-            render_card(rec, best, offer, passed, fetched)
+            render_card(rec, listing, offer, passed)
 
     render_exclusions(results)
 
@@ -2332,7 +2375,7 @@ def render_exclusions(results) -> None:
         st.markdown("\n".join(lines))
 
 
-def render_card(rec, listing, offer, passed: int, fetched: bool) -> None:
+def render_card(rec, listing, offer, passed: int) -> None:
     toy = rec.toy
     st.markdown(category_badge(toy.category))
     if listing and listing.image:
@@ -2349,14 +2392,8 @@ def render_card(rec, listing, offer, passed: int, fetched: bool) -> None:
 
     if listing:
         render_listing(listing, offer, passed)
-    else:
-        if fetched:
-            lead = "No listing passed our checks right now."
-        elif SERPAPI_KEY:
-            lead = "This card's listings didn't load. Select Find toys again to retry."
-        else:
-            lead = "Live prices are off."
-        st.caption(f"{lead} To shop for one, search a store for “{md(rec.query)}”.")
+    else:  # only without a SerpAPI key; live cards always have a listing
+        st.caption(f"Live prices are off. To shop for one, search a store for “{md(rec.query)}”.")
 
 
 def render_listing(listing, offer, passed: int) -> None:
@@ -2401,7 +2438,9 @@ def render_footer() -> None:
             "right theme (a vehicle puzzle for a vehicle fan, for example), new rather than "
             "secondhand, sensibly priced, labeled for your child's age, and free of features "
             "that conflict with your child's needs. The best-rated one is shown, with a "
-            "button that goes straight to a store selling it.\n"
+            "button that goes straight to a store selling it. If no listing for a toy passes "
+            "these checks, the next best toy takes its place, so every card is a real "
+            "product you can buy.\n"
             "4. **Plain-language search (optional).** You can describe your child in a "
             "sentence and Claude fills in the choices. The rules above still decide what's "
             "shown."
